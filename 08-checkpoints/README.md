@@ -7,15 +7,65 @@
 
 Checkpoints allow you to save conversation state and rewind to previous points in your Claude Code session. This is invaluable for exploring different approaches, recovering from mistakes, or comparing alternative solutions.
 
+> **Scenario**: You ask Claude to refactor your authentication module. Fifteen messages in, the tests are failing, the OAuth integration is broken, and you've lost track of what changed. Without checkpoints, you'd spend an hour untangling the mess — or worse, start over from scratch. With checkpoints, you press `Esc` twice, pick the moment before the refactor, and you're back in 2 seconds. No code lost, no context lost, no panic.
+
 ## Overview
 
 Checkpoints allow you to save conversation state and rewind to previous points, enabling safe experimentation and exploration of multiple approaches. They are snapshots of your conversation state, including:
+
 - All messages exchanged
 - File modifications made
 - Tool usage history
 - Session context
 
 Checkpoints are invaluable when exploring different approaches, recovering from mistakes, or comparing alternative solutions.
+
+## Checkpoint Lifecycle
+
+Every user prompt automatically creates a checkpoint. Here's the full lifecycle:
+
+```mermaid
+stateDiagram-v2
+    [*] --> UserPrompt: User sends a message
+    UserPrompt --> CheckpointCreated: Auto-snapshot (messages + files)
+    CheckpointCreated --> ClaudeResponds: Claude processes and responds
+    ClaudeResponds --> UserPrompt: Next user message
+    ClaudeResponds --> RewindTriggered: User presses Esc+Esc or /rewind
+    RewindTriggered --> SelectCheckpoint: Browse checkpoint list
+    SelectCheckpoint --> RestoreCodeAndConversation: Option 1
+    SelectCheckpoint --> RestoreConversation: Option 2
+    SelectCheckpoint --> RestoreCode: Option 3
+    SelectCheckpoint --> SummarizeFromHere: Option 4
+    SelectCheckpoint --> Cancel: Option 5
+    RestoreCodeAndConversation --> UserPrompt: Continue from restored state
+    RestoreConversation --> UserPrompt: Continue with current code
+    RestoreCode --> UserPrompt: Continue with current conversation
+    SummarizeFromHere --> UserPrompt: Continue with compressed context
+    Cancel --> ClaudeResponds: Return to current state
+    CheckpointCreated --> AutoCleanup: After 30 days
+    AutoCleanup --> [*]
+```
+
+## Choosing a Checkpoint Strategy
+
+Not sure which approach to use? Follow this decision tree:
+
+```mermaid
+flowchart TD
+    Start["I want to..."] --> Q1{"Make risky changes?"}
+    Q1 -->|Yes| Q2{"Do I need to compare\nmultiple approaches?"}
+    Q1 -->|No| Direct["Just work normally\nCheckpoints are automatic"]
+    Q2 -->|Yes| AB["A/B Exploration Pattern\nRewind to branch point\nbetween attempts"]
+    Q2 -->|No| Safe["Safe Refactoring Pattern\nWork → Test → Rewind if broken"]
+    Start --> Q3{"Recover from a mistake?"}
+    Q3 -->|Yes| Q4{"Was it recent\n(last few messages)?"}
+    Q4 -->|Yes| Quick["Press Esc+Esc → select\ncheckpoint → Restore\ncode and conversation"]
+    Q4 -->|No| Disaster["Disaster Recovery Pattern\nBrowse checkpoints by\ntimestamp → Restore code"]
+    Start --> Q5{"Free up context window?"}
+    Q5 -->|Yes| Summarize["Select early checkpoint\n→ Summarize from here\n→ Continue with fresh context"]
+    Start --> Q6{"Plan before coding?"}
+    Q6 -->|Yes| PlanMode["Start in /plan mode\n→ Finalize plan → Rewind\nif plan was wrong → Rethink"]
+```
 
 ## Key Concepts
 
@@ -288,6 +338,143 @@ Use both together:
 Checkpoints let you go back — but how do you know *when* you should? As your conversation grows, Claude's context window fills up and model quality silently degrades. You might be shipping code from a half-blind model without realizing it.
 
 **[cc-context-stats](https://github.com/luongnv89/cc-context-stats)** solves this by adding real-time **context zones** to your Claude Code status bar. It tracks where you are in the context window — from **Plan** (green, safe to plan and code) through **Code** (yellow, avoid starting new plans) to **Dump** (orange, finish up and rewind). When you see the zone shift, you know it's time to checkpoint and start fresh instead of pushing through with degraded output.
+
+## Try It Now
+
+### Try It Now 1: Rewind a simple change
+
+Open Claude Code in any project and follow along:
+
+```bash
+# 1. Start Claude Code
+claude
+
+# 2. Ask Claude to create a test file
+> Create a file called test-checkpoint.txt with the text "version 1"
+
+# 3. Ask Claude to modify it
+> Change test-checkpoint.txt to say "version 2"
+
+# 4. Press Esc twice to open the checkpoint browser
+# 5. Select the checkpoint BEFORE "version 2" was written
+# 6. Choose "Restore code and conversation"
+# 7. Verify the file says "version 1" again
+> Read test-checkpoint.txt
+
+# 8. Clean up
+> Delete test-checkpoint.txt
+```
+
+**Expected result**: After rewinding, `test-checkpoint.txt` contains "version 1" — the "version 2" change is completely undone, including the conversation about it.
+
+### Try It Now 2: Summarize a long session
+
+After working with Claude for 10+ messages:
+
+```bash
+# 1. Check your context usage
+/context
+
+# 2. Press Esc+Esc to open checkpoint browser
+# 3. Select an early checkpoint (near the start of your session)
+# 4. Choose "Summarize from here"
+# 5. Optionally type: "Focus on what was accomplished and what's left to do"
+# 6. Check context usage again
+/context
+```
+
+**Expected result**: Context usage drops significantly. The summary preserves your progress without the full message history. Your files on disk are unchanged.
+
+---
+
+## Integration with Planning Mode
+
+Checkpoints work especially well with [planning mode](../09-advanced-features/README.md#planning-mode). Use this combined workflow for complex tasks:
+
+**Plan → Validate → Execute → Rewind if needed**
+
+```
+1. Enter planning mode (/plan or Shift+Tab)
+2. Claude creates a detailed plan (checkpoint created automatically)
+3. Review the plan — ask questions, refine it
+4. Exit planning mode and start implementation
+5. If implementation goes wrong:
+   - Esc+Esc → rewind to the checkpoint AFTER the plan was finalized
+   - Re-read the plan and try a different approach
+   - The plan is preserved; only the failed implementation is undone
+```
+
+> **Tip**: Planning mode prevents Claude from writing code, so the checkpoint at the end of planning is a clean branch point — no partial file changes to worry about.
+
+---
+
+## Patterns and Recipes
+
+### Pattern 1: Safe Refactoring
+
+**Problem**: You need to refactor a large module but aren't sure if the new structure will work. You don't want to lose an hour of work if tests fail.
+
+**Solution**:
+
+```
+1. Describe the refactoring goal to Claude
+2. Claude implements the refactor (checkpoint created at each prompt)
+3. Ask Claude to run the test suite
+4. If tests pass → commit the changes with git
+5. If tests fail → Esc+Esc → select the checkpoint before the refactor → "Restore code and conversation"
+6. Try a different refactoring strategy from the clean state
+```
+
+**When to use**: Large structural changes, dependency updates, framework migrations.
+
+**When NOT to use**: Small, well-understood edits where git stash is sufficient.
+
+---
+
+### Pattern 2: A/B Exploration
+
+**Problem**: You have two possible designs (API shape, UI layout, algorithm) and want to compare them side by side before committing to one.
+
+**Solution**:
+
+```
+1. Describe the problem and ask Claude to implement Approach A
+   (this is your "branch point" checkpoint)
+2. Review Approach A — note file changes, test results, performance
+3. Esc+Esc → select the branch point checkpoint → "Restore code and conversation"
+4. Ask Claude to implement Approach B from the same starting state
+5. Compare: run tests, check performance, review code quality
+6. Choose the winner and continue from that checkpoint
+```
+
+**When to use**: Architecture decisions, performance optimization, UI iteration, database schema design.
+
+**When NOT to use**: When one approach is clearly better — don't over-explore.
+
+---
+
+### Pattern 3: Disaster Recovery
+
+**Problem**: Claude went down a wrong path — many messages ago — and the codebase is in a broken state. You're not sure exactly when things went wrong.
+
+**Solution**:
+
+```
+1. Esc+Esc → open checkpoint browser
+2. Browse checkpoints by timestamp and file changes
+3. Find the last checkpoint where the code was working
+4. Choose "Restore code" (keep conversation history so you don't lose context)
+5. Tell Claude: "The previous approach broke X. Let's try a different strategy."
+6. Claude has the full conversation history but the code is back to a working state
+```
+
+**When to use**: When multiple things are broken and you can't easily untangle them.
+
+**When NOT to use**: When only the last change caused the problem — a simple `Esc+Esc → Restore code and conversation` to the previous checkpoint is faster.
+
+> **Tip**: Choosing "Restore code" (option 3) instead of "Restore code and conversation" lets you keep the full conversation so Claude remembers what went wrong. This prevents it from repeating the same mistake.
+
+---
 
 ## Related Concepts
 
